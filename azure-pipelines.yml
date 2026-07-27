@@ -1,0 +1,238 @@
+name: "$(Build.SourceBranchName).$(date:yyyyMMdd)$(rev:.r)"
+
+trigger:
+  branches:
+    include:
+      - trunk
+      - feature/*
+  paths:
+    include:
+      - "GenApp/*"
+
+pr:
+  branches:
+    include:
+      - trunk
+
+parameters:
+  - name: cucumberTag
+    displayName: 'Tag de Cucumber (ej: @E2E, @RC04-E2E, vacío = suite completa)'
+    type: string
+    default: ''
+
+  - name: environment
+    displayName: 'Ambiente de ejecución'
+    type: string
+    default: 'qa'
+    values:
+      - dev
+      - qa
+      - prod
+
+variables:
+  GRADLE_USER_HOME: $(Pipeline.Workspace)/.gradle
+  GENAPP_DIR: '$(System.DefaultWorkingDirectory)/GenApp'
+
+jobs:
+  - job: BuildJob
+    displayName: 'Build'
+    pool:
+      name: build
+    timeoutInMinutes: 90
+
+    steps:
+
+      # ── 1. Permisos al wrapper de Gradle ──────────────────────────────────────
+      - script: chmod +x $(Build.SourcesDirectory)/GenApp/gradlew
+        displayName: 'Dar permisos a gradlew'
+
+      - script: |
+          echo "=== Limpiando Chrome ==="
+          pkill -f chrome || true
+          pkill -f chromedriver || true
+          rm -rf /tmp/chrome-user-data
+          mkdir -p /tmp/chrome-user-data
+          
+          echo "=== Chrome ==="
+          which google-chrome || true
+          google-chrome --version || true
+          
+          echo "=== ChromeDriver ==="
+          FOUND=$(which chromedriver 2>/dev/null || find /usr/bin /usr/local/bin /opt /devops -name chromedriver 2>/dev/null | head -1 || echo "")
+          echo "ChromeDriver: $FOUND"
+          echo "##vso[task.setvariable variable=CHROMEDRIVER_PATH]$FOUND"
+        displayName: 'Preparar Chrome para pruebas'
+
+      # ── 1b. Detectar Chrome y ChromeDriver instalados en el agente ───────────
+      - script: |
+          echo "=== Chrome ==="
+          which google-chrome-stable 2>/dev/null || which google-chrome 2>/dev/null || which chromium 2>/dev/null || echo "Chrome no encontrado en PATH"
+          ls /usr/bin/google-chrome* 2>/dev/null || true
+          ls /devops/tools/ 2>/dev/null | grep -i chrom || true
+
+          echo "=== ChromeDriver ==="
+          FOUND=$(which chromedriver 2>/dev/null || find /devops /usr/bin /usr/local/bin /opt -name 'chromedriver' 2>/dev/null | head -1 || echo "")
+          echo "ChromeDriver: $FOUND"
+          echo "##vso[task.setvariable variable=CHROMEDRIVER_PATH]$FOUND"
+
+          echo "=== Java ==="
+          java -version 2>&1 || true
+
+          echo "=== PATH ==="
+          echo $PATH
+        displayName: 'Diagnosticar entorno del agente'
+
+      # ── 1c. Limpiar procesos Chrome y perfil previo ──────────────────────────
+      - script: |
+          echo "Matando procesos Chrome/ChromeDriver zombie..."
+          pkill -f "google-chrome" || true
+          pkill -f "chromedriver"  || true
+          echo "Limpiando perfil CI..."
+          rm -rf /tmp/chrome-user-data || true
+          echo "Listo"
+        displayName: 'Limpiar Chrome previo y perfil CI'
+
+      # ── 2. Cache de dependencias Gradle ───────────────────────────────────────
+      - task: Cache@2
+        displayName: 'Cache Gradle dependencies'
+        inputs:
+          key:         'gradle | "$(Agent.OS)" | $(GENAPP_DIR)/build.gradle'
+          restoreKeys: 'gradle | "$(Agent.OS)"'
+          path:        '$(GRADLE_USER_HOME)'
+
+      # ── 3. Análisis SonarQube ─────────────────────────────────────────────────
+      - task: SonarQubePrepare@7
+        displayName: 'Prepare analysis on SonarQube'
+        inputs:
+          tasks: 'clean test aggregate -Denvironment=${{ parameters.environment }} -Dheadless=true -Dwebdriver.chrome.driver=$(CHROMEDRIVER_PATH) --no-daemon --stacktrace --info'
+          scannerMode: CLI
+          jdkversion: 'JAVA_HOME_11_X64'
+          configMode: manual
+          cliProjectKey: '$(Build.Repository.Name)'
+          cliProjectName: '$(Build.Repository.Name)'
+          cliProjectVersion: '$(Build.BuildNumber)'
+          extraProperties: |
+            sonar.sources=$(GENAPP_DIR)/src/main/java
+            sonar.tests=$(GENAPP_DIR)/src/test/java
+            sonar.java.binaries=$(GENAPP_DIR)/build/classes/java/main
+            sonar.java.libraries=$(GENAPP_DIR)/build/libs/*.jar
+            sonar.projectBaseDir=$(GENAPP_DIR)
+            sonar.sourceEncoding=UTF-8
+            sonar.language=java
+            sonar.java.source=11
+            sonar.java.target=11
+
+      # ── 4a. Ejecutar suite completa ───────────────────────────────────────────
+      - task: Gradle@4
+        displayName: 'Ejecutar suite completa en ${{ parameters.environment }}'
+        condition: eq('${{ parameters.cucumberTag }}', '')
+        inputs:
+          gradleWrapperFile: '$(Build.SourcesDirectory)/GenApp/gradlew'
+          workingDirectory:  '$(Build.SourcesDirectory)/GenApp'
+          tasks: 'clean test aggregate -Denvironment=${{ parameters.environment }} -Dheadless=true -Dwebdriver.chrome.driver=$(CHROMEDRIVER_PATH) --no-daemon --stacktrace --info'
+          publishJUnitResults: true
+          testResultsFiles: '**/test-results/test/TEST-*.xml,**/test-results/**/*.xml'
+          testRunTitle: 'GenApp E2E — ${{ parameters.environment }}'
+          jdkVersionOption: '1.11'
+        env:
+          AUTOMATION_USERNAME:          $(AUTOMATION_USERNAME)
+          AUTOMATION_PASSWORD:          $(AUTOMATION_PASSWORD)
+          QA_BASE_URL:                  $(QA_BASE_URL)
+          DEV_BASE_URL:                 $(DEV_BASE_URL)
+          PROD_BASE_URL:                $(PROD_BASE_URL)
+          CHROMEDRIVER_PATH:            $(CHROMEDRIVER_PATH)
+
+      # ── 4b. Ejecutar suite filtrada por tag ───────────────────────────────────
+      - task: Gradle@4
+        displayName: 'Ejecutar tag "${{ parameters.cucumberTag }}" en ${{ parameters.environment }}'
+        condition: ne('${{ parameters.cucumberTag }}', '')
+        inputs:
+          gradleWrapperFile: '$(Build.SourcesDirectory)/GenApp/gradlew'
+          workingDirectory:  '$(Build.SourcesDirectory)/GenApp'
+          tasks: 'clean test aggregate -Ptag="${{ parameters.cucumberTag }}" -Denvironment=${{ parameters.environment }} -Dheadless=true -Dwebdriver.chrome.driver=$(CHROMEDRIVER_PATH) --no-daemon --stacktrace --info'
+          publishJUnitResults: true
+          testResultsFiles: '**/test-results/test/TEST-*.xml,**/test-results/**/*.xml'
+          testRunTitle: 'GenApp E2E — ${{ parameters.environment }} — ${{ parameters.cucumberTag }}'
+          jdkVersionOption: '1.11'
+        env:
+          AUTOMATION_USERNAME:          $(AUTOMATION_USERNAME)
+          AUTOMATION_PASSWORD:          $(AUTOMATION_PASSWORD)
+          QA_BASE_URL:                  $(QA_BASE_URL)
+          DEV_BASE_URL:                 $(DEV_BASE_URL)
+          PROD_BASE_URL:                $(PROD_BASE_URL)
+          CHROMEDRIVER_PATH:            $(CHROMEDRIVER_PATH)
+
+      # ── 5. Análisis de código ─────────────────────────────────────────────────
+      - task: SonarQubeAnalyze@7
+        displayName: 'Run Code Analysis'
+        condition: always()
+
+      - task: sonar-buildbreaker@8
+        displayName: 'Break build on quality gate failure'
+        condition: always()
+        inputs:
+          SonarQube: SonarQube
+
+      # ── 6. Serenity Report Upload ─────────────────────────────────────────────
+      - task: PublishPipelineArtifact@1
+        displayName: 'Serenity Report Upload'
+        condition: always()
+        inputs:
+          targetPath: '$(GENAPP_DIR)/build/site/serenity'
+          artifact:   'serenity-report'
+          publishLocation: pipeline
+
+      # ── 7. Gasper Bancolombia ─────────────────────────────────────────────────
+      - task: Gasper@1
+        displayName: 'Gasper Bancolombia'
+        condition: always()
+        inputs:
+          testingFramework: 'Serenity'
+          searchFolder: '$(GENAPP_DIR)/build/site/serenity'
+          areaPath: 'Vicepresidencia Servicios de Tecnología\EVC sin Entorno\EVC - APLICACIONES FINANCIERAS\NU2450002 - GENAPP'
+          tags: 'NU2450002_GenApp_Automation_E2E'
+
+      # ── 8. Uso de la automatización ───────────────────────────────────────────
+      # TODO: configurar awsCredentials con la conexión de servicio AWS del proyecto
+      # - task: AutomationUse@1
+      #   displayName: 'Uso de la automatización'
+      #   condition: always()
+      #   inputs:
+      #     testingFramework: 'Serenity'
+      #     awsCredentials: '<nombre-conexion-aws-del-proyecto>'
+      #     featuresFolder: '$(GENAPP_DIR)/src/test/resources/features'
+      #     testResultFolder: '$(GENAPP_DIR)/build/site/serenity'
+      #     repositoryName: 'NU2450002_GenApp_Automation_E2E'
+
+      # ── 9. Reporte uso de la automatización ──────────────────────────────────
+      - task: PublishPipelineArtifact@1
+        displayName: 'Reporte uso de la automatización'
+        condition: always()
+        inputs:
+          targetPath: '$(GENAPP_DIR)/build/site/serenity/index.html'
+          artifact:   'serenity-index'
+          publishLocation: pipeline
+
+      # ── 10. Copiar artefactos (solo en trunk) ────────────────────────────────
+      - task: CopyFiles@2
+        displayName: 'Copy Files'
+        condition: eq(variables['Build.SourceBranch'], 'refs/heads/trunk')
+        inputs:
+          SourceFolder: '$(GENAPP_DIR)'
+          Contents: |
+            **/*
+            !.git/**/*
+            !.gradle/**
+            !build/**
+            !target/**
+          TargetFolder: '$(Build.ArtifactStagingDirectory)'
+          CleanTargetFolder: true
+          OverWrite: true
+
+      # ── 11. Publicar artefacto (solo en trunk) ───────────────────────────────
+      - task: PublishBuildArtifacts@1
+        displayName: 'Publish Artifact'
+        condition: eq(variables['Build.SourceBranch'], 'refs/heads/trunk')
+        inputs:
+          PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+          ArtifactName:  'genapp_automation'

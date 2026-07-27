@@ -1,0 +1,10 @@
+{
+  "usuarios": [
+    {
+      "rol":      "administrador",
+      "username": "${AUTOMATION_USERNAME}",
+      "password": "${AUTOMATION_PASSWORD}",
+      "descripcion": "Usuario de automatización — credenciales desde variables de entorno"
+    }
+  ]
+}

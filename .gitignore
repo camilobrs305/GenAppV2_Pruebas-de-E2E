@@ -1,0 +1,72 @@
+# ─── Build ────────────────────────────────────────────────────────────────────
+build/
+.gradle/
+out/
+target/
+
+# ─── IDE ──────────────────────────────────────────────────────────────────────
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+*.classpath
+*.project
+.settings/
+
+# ─── OS ───────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ─── Reportes generados (artefactos de CI) ────────────────────────────────────
+build/site/
+build/reports/
+
+# ─── Secretos y configuraciones locales ──────────────────────────────────────
+.env
+.env.local
+*.properties.local
+local.serenity.conf
+
+# ─── Gradle wrapper JAR (se genera con: gradle wrapper) ──────────────────────
+# Se recomienda incluir el jar en el repositorio para builds reproducibles.
+# Si decides NO incluirlo, descomenta la siguiente línea:
+# gradle/wrapper/gradle-wrapper.jar
+
+# ─── ChromeDriver descargado manualmente (no usar — Selenium Manager lo gestiona)
+chromedriver*
+geckodriver*
+msedgedriver*
+
+# ─── Scripts Node.js de depuración local ─────────────────────────────────────
+*.cjs
+*.mjs
+*.js
+node_modules/
+package.json
+package-lock.json
+
+# ─── Archivos de inspección DOM y scripts locales ────────────────────────────
+inspect_*.js
+inspect_*.cjs
+inspect_*.mjs
+check_state.*
+deep_inspect.*
+run-tests.ps1
+
+# ─── Claude Code (sesiones, memoria y contexto local del asistente) ──────────
+.claude/
+
+# ─── Carpetas de documentación y manuales: conservar .gitkeep ────────────────
+!Documentos de pruebas/.gitkeep
+!GenApp_Manual/.gitkeep
+
+# ─── Carpetas de contexto y diagnóstico local ────────────────────────────────
+docs/
+history/
+net/

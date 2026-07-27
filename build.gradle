@@ -1,0 +1,167 @@
+// =============================================================================
+//  build.gradle — GenApp E2E Automation
+//  Serenity BDD 4.2.x | Cucumber 7.x | JUnit 5 | Java 21 | Gradle 8.8
+// =============================================================================
+
+// El plugin de Serenity se obtiene desde Maven Central (buildscript classpath)
+// porque no está publicado en el Gradle Plugin Portal para versión 4.x.
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        // Plugin de Serenity para tarea aggregate (generación de reporte HTML)
+        classpath 'net.serenity-bdd:serenity-gradle-plugin:4.2.34'
+    }
+}
+
+plugins {
+    id 'java'
+}
+
+// Aplica el plugin de Serenity que registra la tarea 'aggregate'
+apply plugin: 'net.serenity-bdd.serenity-gradle-plugin'
+
+group   = 'co.com.bancolombia'
+version = '1.0.0'
+
+// ─── Java compatibility ───────────────────────────────────────────────────────
+// NOTA: Gradle corre con JDK 11 (JAVA_HOME=.jdks/jdk-11.0.31) para evitar el
+// bug de JDK 16+ donde PipeImpl usa Unix Domain Sockets internamente, lo cual
+// Sophos bloquea en Windows. Compilamos en Java 11 — el código no usa sintaxis
+// exclusiva de Java 21.
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// ─── Repositorios ─────────────────────────────────────────────────────────────
+repositories {
+    mavenCentral()
+}
+
+// ─── Versiones centralizadas ──────────────────────────────────────────────────
+ext {
+    serenityVersion      = '4.2.34'   // serenity-core, model, screenplay, cucumber, junit5
+    cucumberVersion      = '7.17.0'   // versión verificada disponible en Maven Central
+    junitVersion         = '5.10.2'   // JUnit Jupiter verificado
+    junitPlatformVersion = '1.10.2'   // JUnit Platform Suite verificado
+    seleniumVersion      = '4.22.0'
+    assertjVersion       = '3.25.3'
+    jacksonVersion       = '2.17.1'
+    slf4jVersion         = '2.0.13'
+    logbackVersion       = '1.5.6'
+}
+
+// ─── Dependencias ────────────────────────────────────────────────────────────
+dependencies {
+
+    // Serenity BDD — implementation porque src/main/java/ los necesita
+    implementation "net.serenity-bdd:serenity-core:${serenityVersion}"
+    implementation "net.serenity-bdd:serenity-screenplay:${serenityVersion}"
+    implementation "net.serenity-bdd:serenity-screenplay-webdriver:${serenityVersion}"
+    testImplementation "net.serenity-bdd:serenity-cucumber:${serenityVersion}"
+    testImplementation "net.serenity-bdd:serenity-junit5:${serenityVersion}"
+
+    // Cucumber
+    testImplementation "io.cucumber:cucumber-java:${cucumberVersion}"
+    testImplementation "io.cucumber:cucumber-junit-platform-engine:${cucumberVersion}"
+
+    // JUnit 5 Platform Suite
+    testImplementation "org.junit.platform:junit-platform-suite:${junitPlatformVersion}"
+    testImplementation "org.junit.platform:junit-platform-suite-api:${junitPlatformVersion}"
+    testImplementation "org.junit.platform:junit-platform-suite-engine:${junitPlatformVersion}"
+    testImplementation "org.junit.jupiter:junit-jupiter-api:${junitVersion}"
+    testRuntimeOnly    "org.junit.jupiter:junit-jupiter-engine:${junitVersion}"
+
+    // Selenium WebDriver — implementation porque ChromeDriverProvider está en main
+    implementation "org.seleniumhq.selenium:selenium-java:${seleniumVersion}"
+
+    // AssertJ para assertions fluidas
+    testImplementation "org.assertj:assertj-core:${assertjVersion}"
+
+    // Jackson para lectura de datos de prueba
+    implementation "com.fasterxml.jackson.core:jackson-databind:${jacksonVersion}"
+    implementation "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:${jacksonVersion}"
+
+    // Logging
+    implementation     "org.slf4j:slf4j-api:${slf4jVersion}"
+    testRuntimeOnly    "ch.qos.logback:logback-classic:${logbackVersion}"
+}
+
+// Fuerza versión única de Selenium para evitar conflictos transitivos
+configurations.all {
+    resolutionStrategy {
+        force "org.seleniumhq.selenium:selenium-java:${seleniumVersion}"
+        force "org.seleniumhq.selenium:selenium-chrome-driver:${seleniumVersion}"
+        force "org.seleniumhq.selenium:selenium-support:${seleniumVersion}"
+        force "org.seleniumhq.selenium:selenium-api:${seleniumVersion}"
+    }
+}
+
+// ─── Tarea Test ───────────────────────────────────────────────────────────────
+test {
+    useJUnitPlatform()
+
+    // Propagación de propiedades del sistema
+    systemProperty 'environment', System.getProperty('environment', 'local')
+    systemProperty 'webdriver.provided.type', 'customChrome'
+    systemProperty 'webdriver.provided.customChrome', 'co.com.bancolombia.certificacion.genapp.utils.ChromeDriverProvider'
+
+    // Headless: ./gradlew test -Dheadless=true  →  agrega --headless=new a chrome.switches
+    def headless = System.getProperty('headless', 'false').toBoolean()
+    if (headless) {
+        systemProperty 'chrome.switches',
+            '--disable-notifications,--disable-popup-blocking,--remote-allow-origins=*,' +
+            '--disable-dev-shm-usage,--no-sandbox,--disable-extensions,--disable-infobars,' +
+            '--headless=new,--disable-gpu,--window-size=1920,1080'
+    }
+
+    // Credenciales desde variables de entorno — nunca hardcodeadas
+    systemProperty 'AUTOMATION_USERNAME', System.getenv('AUTOMATION_USERNAME') ?: ''
+    systemProperty 'AUTOMATION_PASSWORD', System.getenv('AUTOMATION_PASSWORD') ?: ''
+
+    // Filtro por tag: ./gradlew clean test aggregate -Ptag="@RC01"
+    if (project.hasProperty('tag')) {
+        def tagValue = project.property('tag').toString().trim()
+        if (!tagValue.isEmpty()) {
+            systemProperty 'cucumber.filter.tags', tagValue
+        }
+    }
+
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        showStandardStreams = false
+        exceptionFormat    = 'full'
+        showCauses         = true
+    }
+
+    // Paralelismo inicial conservador — aumentar cuando los tests sean thread-safe
+    maxParallelForks = 1
+
+    // Nunca omitir por caché: siempre re-ejecutar los tests
+    outputs.upToDateWhen { false }
+}
+
+// ─── Reporte Serenity ─────────────────────────────────────────────────────────
+aggregate.mustRunAfter test
+
+// serenity-reports 4.2.34 requiere Java 17 (class file 61.0).
+// Esta tarea corre SerenityReportLauncher en un proceso Java 17 separado.
+// Gradle auto-descarga JDK 17 de Adoptium si no está instalado localmente.
+task serenityReport(type: JavaExec) {
+    group       = 'verification'
+    description = 'Genera el reporte HTML de Serenity (requiere Java 17 via toolchain)'
+    mainClass   = 'co.com.bancolombia.genapp.report.SerenityReportLauncher'
+    classpath   = configurations.testRuntimeClasspath + configurations.runtimeClasspath +
+                  sourceSets.main.output
+    args        = [file('build/site/serenity').absolutePath]
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(17)
+        vendor          = JvmVendorSpec.ADOPTIUM
+    }
+}
